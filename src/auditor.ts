@@ -184,6 +184,61 @@ export function lintTerraform(
         fix: "Set deletion_window_in_days to at least 7 (recommended: 30).",
       });
     }
+
+    if (/\b(?:allUsers|allAuthenticatedUsers)\b/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF011-GCP-PUBLIC-IAM",
+        severity: "critical",
+        message: "GCP IAM binding grants access to allUsers or allAuthenticatedUsers.",
+        fix: "Replace public principal with a specific serviceAccount, user, or group.",
+      });
+    }
+
+    if (/\bsource_ranges\s*=\s*\[[^\]]*["'](?:0\.0\.0\.0\/0|::\/0)["']/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF012-GCP-OPEN-FIREWALL",
+        severity: "high",
+        message: "GCP firewall rule allows ingress from 0.0.0.0/0 or ::/0.",
+        fix: "Restrict source_ranges to internal VPC CIDRs or IAP (35.235.240.0/20).",
+      });
+    }
+
+    if (/\b(?:allow_nested_items_to_be_public|allow_blob_public_access)\s*=\s*true\b/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF013-AZURE-PUBLIC-BLOB",
+        severity: "critical",
+        message: "Azure Storage Account permits anonymous public blob access.",
+        fix: "Set allow_nested_items_to_be_public = false.",
+      });
+    }
+
+    if (/\b(?:enable_https_traffic_only|https_traffic_only_enabled)\s*=\s*false\b/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF014-AZURE-HTTPS-OFF",
+        severity: "high",
+        message: "Azure Storage Account disables HTTPS-only traffic enforcement.",
+        fix: "Set https_traffic_only_enabled = true.",
+      });
+    }
+
+    if (/\bversioning\b[^}]*\benabled\s*=\s*false\b/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF015-BUCKET-VERSIONING-OFF",
+        severity: "medium",
+        message: "Object storage versioning is explicitly disabled (risks accidental data loss).",
+        fix: "Enable bucket versioning for state and production data buckets.",
+      });
+    }
   });
 
   return findings;

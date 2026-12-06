@@ -1,6 +1,6 @@
 {
   "name": "@farryq/iacguard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-dependency local Terraform (.tf) security & misconfiguration auditor with SARIF 2.1.0 and baseline PR diffing.",
   "type": "module",
   "license": "MIT",
