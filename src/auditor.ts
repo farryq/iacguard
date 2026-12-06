@@ -1,0 +1,254 @@
+import fs from "node:fs";
+import path from "node:path";
+
+export type Severity = "critical" | "high" | "medium";
+
+export interface IacFinding {
+  file: string;
+  line: number;
+  rule: string;
+  severity: Severity;
+  message: string;
+  fix: string;
+}
+
+export interface IacReport {
+  scannedFiles: number;
+  totalFindings: number;
+  bySeverity: Record<Severity, number>;
+  findings: IacFinding[];
+}
+
+export interface IacLintOptions {
+  ignoreRules?: string[];
+}
+
+const SKIP_DIRS = new Set([".git", ".terraform", "node_modules", "dist", "build", ".venv"]);
+
+function parseDisabledRules(commentLine: string): Set<string> | null {
+  const m = commentLine.match(/iacguard-disable(?:-next-line|-line)?(?:\s+([A-Z0-9,\s_-]+))?/i);
+  if (!m) return null;
+  if (!m[1] || !m[1].trim()) return new Set(["*"]);
+  return new Set(
+    m[1]
+      .split(/[,\s]+/)
+      .map((r) => r.trim().toUpperCase())
+      .filter(Boolean)
+  );
+}
+
+export function lintTerraform(
+  content: string,
+  fileLabel = "main.tf",
+  options: IacLintOptions = {}
+): IacFinding[] {
+  const findings: IacFinding[] = [];
+  const ignoredSet = new Set((options.ignoreRules ?? []).map((r) => r.toUpperCase()));
+  const lines = content.split(/\r?\n/);
+
+  const suppressedAtLine = new Map<number, Set<string>>();
+  lines.forEach((raw, idx) => {
+    const lineNo = idx + 1;
+    if (/iacguard-disable-next-line/i.test(raw)) {
+      const rules = parseDisabledRules(raw);
+      if (rules) suppressedAtLine.set(lineNo + 1, rules);
+    } else if (/iacguard-disable-line/i.test(raw)) {
+      const rules = parseDisabledRules(raw);
+      if (rules) suppressedAtLine.set(lineNo, rules);
+    }
+  });
+
+  const push = (f: IacFinding) => {
+    const ruleUpper = f.rule.toUpperCase();
+    if (ignoredSet.has(ruleUpper)) return;
+    const lineSup = suppressedAtLine.get(f.line);
+    if (lineSup && (lineSup.has("*") || lineSup.has(ruleUpper))) return;
+    findings.push(f);
+  };
+
+  lines.forEach((raw, idx) => {
+    const lineNo = idx + 1;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) return;
+
+    if (/\bacl\s*=\s*["']public-read(?:-write)?["']/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF001-PUBLIC-S3-ACL",
+        severity: "critical",
+        message: "S3 bucket ACL grants public internet access.",
+        fix: 'Set acl = "private" and enable aws_s3_bucket_public_access_block.',
+      });
+    }
+
+    if (/\b(?:cidr_blocks|ipv6_cidr_blocks)\s*=\s*\[[^\]]*["'](?:0\.0\.0\.0\/0|::\/0)["']/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF002-OPEN-CIDR",
+        severity: "high",
+        message: "Security group rule opens ingress/egress to the entire internet (0.0.0.0/0 or ::/0).",
+        fix: "Restrict CIDR blocks to specific VPC subnets or corporate IP ranges.",
+      });
+    }
+
+    if (/\b(?:storage_encrypted|encrypted)\s*=\s*false\b/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF003-UNENCRYPTED-STORAGE",
+        severity: "high",
+        message: "Storage encryption at rest is explicitly disabled.",
+        fix: "Set storage_encrypted = true / encrypted = true with a KMS key.",
+      });
+    }
+
+    if (/\bpublicly_accessible\s*=\s*true\b/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF004-PUBLIC-RDS",
+        severity: "critical",
+        message: "Database instance is publicly accessible from the internet.",
+        fix: "Set publicly_accessible = false and place RDS in private subnets.",
+      });
+    }
+
+    if (
+      /\b(?:password|secret_key|access_key|master_password)\s*=\s*["'][^$"']{6,}["']/i.test(trimmed) ||
+      /\bAKIA[0-9A-Z]{16}\b/.test(trimmed)
+    ) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF005-HARDCODED-SECRET",
+        severity: "critical",
+        message: "Hardcoded credential or AWS access key detected in Terraform source.",
+        fix: "Use a sensitive variable, AWS Secrets Manager, or OIDC role assumption.",
+      });
+    }
+
+    if (/\\?"(?:Action|Resource)\\?"\s*:\s*(?:\\?"\*\\?"|\[\s*\\?"\*\\?"\s*\])/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF006-WILDCARD-IAM",
+        severity: "critical",
+        message: "IAM policy grants wildcard (*) Action or Resource permissions.",
+        fix: "Scope IAM Action and Resource ARNs to least privilege.",
+      });
+    }
+
+    if (/\bprotocol\s*=\s*["']HTTP["']/i.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF007-HTTP-LISTENER",
+        severity: "medium",
+        message: "Load balancer listener uses unencrypted HTTP.",
+        fix: 'Use protocol = "HTTPS" with a TLS 1.2+ ssl_policy or redirect HTTP -> HTTPS.',
+      });
+    }
+
+    if (/\bhttp_tokens\s*=\s*["']optional["']/i.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF008-IMDSV1-ENABLED",
+        severity: "high",
+        message: "EC2 metadata service allows IMDSv1 (http_tokens = optional), increasing SSRF credential-theft risk.",
+        fix: 'Set http_tokens = "required" to enforce IMDSv2.',
+      });
+    }
+
+    if (/\b(?:block_public_acls|block_public_policy|ignore_public_acls|restrict_public_buckets)\s*=\s*false\b/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF009-S3-PUBLIC-BLOCK-OFF",
+        severity: "high",
+        message: "S3 public access block safeguard is disabled.",
+        fix: "Set all four aws_s3_bucket_public_access_block flags to true.",
+      });
+    }
+
+    const delMatch = trimmed.match(/\bdeletion_window_in_days\s*=\s*(\d+)/);
+    if (delMatch && Number(delMatch[1]) < 7) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF010-SHORT-KMS-DELETION",
+        severity: "medium",
+        message: `KMS deletion_window_in_days=${delMatch[1]} is below the 7-day safety minimum.`,
+        fix: "Set deletion_window_in_days to at least 7 (recommended: 30).",
+      });
+    }
+  });
+
+  return findings;
+}
+
+export function buildReport(findings: IacFinding[], scannedFiles: number): IacReport {
+  const bySeverity: Record<Severity, number> = { critical: 0, high: 0, medium: 0 };
+  for (const f of findings) bySeverity[f.severity]++;
+  return { scannedFiles, totalFindings: findings.length, bySeverity, findings };
+}
+
+export function auditPath(targetPath: string, options: IacLintOptions = {}): IacReport {
+  const abs = path.resolve(targetPath);
+  const stat = fs.statSync(abs);
+  const files: string[] = [];
+
+  if (stat.isFile()) {
+    files.push(abs);
+  } else {
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (SKIP_DIRS.has(entry.name)) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.isFile() && /\.tf$/i.test(entry.name)) files.push(full);
+      }
+    };
+    walk(abs);
+  }
+
+  const baseDir = stat.isDirectory() ? abs : path.dirname(abs);
+  const findings: IacFinding[] = [];
+  for (const fp of files.sort()) {
+    const rel = path.relative(baseDir, fp) || path.basename(fp);
+    findings.push(...lintTerraform(fs.readFileSync(fp, "utf8"), rel, options));
+  }
+  return buildReport(findings, files.length);
+}
+
+export function buildDemoReport(): IacReport {
+  const demoTf = `resource "aws_s3_bucket" "data" {
+  bucket = "acme-prod-data"
+  acl    = "public-read"
+}
+
+resource "aws_db_instance" "main" {
+  publicly_accessible = true
+  storage_encrypted   = false
+  password            = "SuperSecretDbPass99!"
+}
+
+resource "aws_security_group" "web" {
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_instance" "app" {
+  metadata_options {
+    http_tokens = "optional"
+  }
+}
+`;
+  return buildReport(lintTerraform(demoTf, "infra/main.tf"), 1);
+}

@@ -1,0 +1,31 @@
+name: "iacguard — Terraform Security Gate"
+description: "Audit Terraform (.tf) files for cloud misconfigurations with SARIF 2.1.0 and baseline PR diffing."
+branding:
+  icon: "shield"
+  color: "purple"
+
+inputs:
+  path:
+    description: "Terraform file or directory to audit"
+    required: false
+    default: "./infra"
+  fail-on-high:
+    description: "Fail the workflow if any critical or high finding is detected"
+    required: false
+    default: "true"
+  format:
+    description: "Output format (table, markdown, json, sarif)"
+    required: false
+    default: "markdown"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run iacguard
+      shell: bash
+      run: |
+        FLAGS="--format ${{ inputs.format }}"
+        if [ "${{ inputs.fail-on-high }}" = "true" ]; then
+          FLAGS="$FLAGS --fail-on-high"
+        fi
+        npx --yes @farryq/iacguard@0.1.0 "${{ inputs.path }}" $FLAGS
