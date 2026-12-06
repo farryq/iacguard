@@ -239,6 +239,39 @@ export function lintTerraform(
         fix: "Enable bucket versioning for state and production data buckets.",
       });
     }
+
+    if (/\\?"privileged\\?"\s*:\s*true\b/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF016-ECS-PRIVILEGED",
+        severity: "critical",
+        message: "ECS container definition runs with privileged: true.",
+        fix: 'Set "privileged": false in ECS container definitions.',
+      });
+    }
+
+    if (/\benable_logging\s*=\s*false\b/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF017-CLOUDTRAIL-DISABLED",
+        severity: "high",
+        message: "Audit logging (CloudTrail / access logs) is explicitly disabled.",
+        fix: "Set enable_logging = true to preserve security audit trails.",
+      });
+    }
+
+    if (/\baws_ebs_encryption_by_default\b/.test(content) && /\benabled\s*=\s*false\b/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF018-EBS-DEFAULT-UNENCRYPTED",
+        severity: "high",
+        message: "Account-wide EBS default encryption is disabled.",
+        fix: "Set enabled = true on aws_ebs_encryption_by_default.",
+      });
+    }
   });
 
   return findings;
