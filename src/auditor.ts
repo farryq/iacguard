@@ -272,6 +272,31 @@ export function lintTerraform(
         fix: "Set enabled = true on aws_ebs_encryption_by_default.",
       });
     }
+
+    if (/\bsqs_managed_sse_enabled\s*=\s*false\b/.test(trimmed) || /\bkms_master_key_id\s*=\s*["']\s*["']/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF019-UNENCRYPTED-SQS-SNS",
+        severity: "medium",
+        message: "SQS queue or SNS topic has server-side encryption disabled or empty KMS key.",
+        fix: "Enable sqs_managed_sse_enabled = true or specify a valid kms_master_key_id.",
+      });
+    }
+
+    if (
+      /["'](?:0\.0\.0\.0\/0|::\/0)["']/.test(content) &&
+      /\bfrom_port\s*=\s*(?:22|3389)\b/.test(trimmed)
+    ) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF020-EXPOSED-SSH-RDP",
+        severity: "high",
+        message: "SSH (22) or RDP (3389) port is exposed in a file with public 0.0.0.0/0 or ::/0 CIDR rules.",
+        fix: "Restrict SSH/RDP ingress to a bastion subnet or use AWS SSM Session Manager.",
+      });
+    }
   });
 
   return findings;
