@@ -297,6 +297,28 @@ export function lintTerraform(
         fix: "Restrict SSH/RDP ingress to a bastion subnet or use AWS SSM Session Manager.",
       });
     }
+
+    if (/\bbackup_retention_period\s*=\s*0\b/.test(trimmed) || /\bskip_final_snapshot\s*=\s*true\b/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF021-RDS-NO-BACKUP",
+        severity: "high",
+        message: "Database disables automated backups (backup_retention_period = 0) or final snapshot.",
+        fix: "Set backup_retention_period >= 7 and skip_final_snapshot = false in production.",
+      });
+    }
+
+    if (/\bendpoint_public_access\s*=\s*true\b/.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "TF022-EKS-PUBLIC-ENDPOINT",
+        severity: "high",
+        message: "EKS cluster control plane endpoint is publicly exposed to the internet.",
+        fix: "Set endpoint_public_access = false or restrict public_access_cidrs to corporate IPs.",
+      });
+    }
   });
 
   return findings;
