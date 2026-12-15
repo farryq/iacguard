@@ -358,6 +358,40 @@ export function auditPath(targetPath: string, options: IacLintOptions = {}): Iac
   return buildReport(findings, files.length);
 }
 
+export function generateHardenedS3Terraform(
+  resourceName = "app_assets",
+  bucketName = "my-app-private-assets"
+): string {
+  return `resource "aws_s3_bucket" "${resourceName}" {
+  bucket = "${bucketName}"
+}
+
+resource "aws_s3_bucket_public_access_block" "${resourceName}" {
+  bucket                  = aws_s3_bucket.${resourceName}.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "${resourceName}" {
+  bucket = aws_s3_bucket.${resourceName}.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_versioning" "${resourceName}" {
+  bucket = aws_s3_bucket.${resourceName}.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+`;
+}
+
 export function buildDemoReport(): IacReport {
   const demoTf = `resource "aws_s3_bucket" "data" {
   bucket = "acme-prod-data"

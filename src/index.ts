@@ -3,6 +3,7 @@ export {
   auditPath,
   buildReport,
   buildDemoReport,
+  generateHardenedS3Terraform,
   type Severity,
   type IacFinding,
   type IacReport,
