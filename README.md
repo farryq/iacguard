@@ -1,5 +1,9 @@
 # iacguard
 
+[![npm version](https://img.shields.io/npm/v/@farryq/iacguard.svg)](https://www.npmjs.com/package/@farryq/iacguard)
+[![CI](https://github.com/farryq/iacguard/actions/workflows/ci.yml/badge.svg)](https://github.com/farryq/iacguard/actions)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **Zero-dependency local Terraform (`.tf`) security & cloud misconfiguration auditor.**
 
 Catch public S3 ACLs, `0.0.0.0/0` security groups, unencrypted storage, publicly accessible RDS, hardcoded credentials, wildcard IAM policies, HTTP listeners, IMDSv1 (`http_tokens = "optional"`), disabled S3 public access blocks, and short KMS deletion windows in < 1 second.
